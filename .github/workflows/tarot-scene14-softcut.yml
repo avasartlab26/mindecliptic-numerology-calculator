@@ -1,50 +1,32 @@
-name: Tarot Scene 14 – approved-source soft cut
+name: Tarot scene 14 — deliver already edited MP4
 on:
   push:
     branches:
       - tarot-scene14-softcut-20261209
-  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  edit:
+  export:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 8
     steps:
-      - name: Download original Kling 4.0 approved scene (existing clip, no generation)
+      - name: Fetch previously FFmpeg-edited scene 14 (no new rendering / credits)
         run: |
           set -euo pipefail
           mkdir -p results
-          curl --retry 4 --retry-delay 4 --fail -L -sS --max-time 150 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/6891581e1eedaecc532e50293ab4d0a8_c2pa_8bb751f425bff3c509357271.mp4?x-kcdn-pid=112372' -o scene14_original.mp4
-          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 scene14_original.mp4
-      - name: FFmpeg precision re-edit – shorter woman's boarding shot and four subtle soft cuts
-        run: |
-          set -euo pipefail
-          ffmpeg -hide_banner -loglevel warning -y -i scene14_original.mp4 -filter_complex "\
-          [0:v]trim=start_frame=0:end_frame=73,setpts=(PTS-STARTPTS)*86/73,fps=24,trim=end_frame=86,setpts=PTS-STARTPTS,format=yuv420p[a];\
-          [0:v]trim=start_frame=77:end_frame=137,setpts=(PTS-STARTPTS)*33/60,fps=24,trim=end_frame=33,setpts=PTS-STARTPTS,zoompan=z='min(1.0+on*0.00085,1.03)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=24,format=yuv420p[b];\
-          [0:v]trim=start_frame=145:end_frame=180,setpts=(PTS-STARTPTS)*44/35,fps=24,trim=end_frame=44,setpts=PTS-STARTPTS,format=yuv420p[c];\
-          [0:v]trim=start_frame=180:end_frame=206,setpts=(PTS-STARTPTS)*40/26,fps=24,trim=end_frame=40,setpts=PTS-STARTPTS,format=yuv420p[d];\
-          [0:v]trim=start_frame=206:end_frame=241,setpts=(PTS-STARTPTS)*53/35,fps=24,trim=end_frame=53,setpts=PTS-STARTPTS,format=yuv420p[e];\
-          [a][b]xfade=transition=fade:duration=0.208333:offset=3.375[ab];\
-          [ab][c]xfade=transition=fade:duration=0.166667:offset=4.583333[abc];\
-          [abc][d]xfade=transition=fade:duration=0.125:offset=6.291667[abcd];\
-          [abcd][e]xfade=transition=fade:duration=0.166667:offset=7.791667,format=yuv420p,trim=end_frame=240,setpts=PTS-STARTPTS[v]" \
-            -map '[v]' -an -frames:v 240 -c:v libx264 -preset veryfast -crf 18 -movflags +faststart -pix_fmt yuv420p -r 24 results/The_Magician_Scene_14_SMOOTHED_FFMPEG.mp4
-      - name: Verify frame count, exact duration, and video resolution
-        run: |
-          set -euo pipefail
-          ffprobe -v error -show_entries format=duration,size:stream=codec_type,width,height,r_frame_rate,nb_frames -of json results/The_Magician_Scene_14_SMOOTHED_FFMPEG.mp4 | tee results/scene14_metadata.json
+          curl --retry 4 --retry-delay 4 --fail -L -sS --max-time 150 'https://resource2.heygen.ai/video/f9838298dbce490fb4146ea5d2af2ec8/original.mp4?Expires=1797379200&Signature=ZITUtLYdlxsU5x8gTcbQsJB2c28FXEIwEmdTtO-P3pzqZXSeCKf0pOjV7nSkZ14gXhXCbbu~PoRPh3w8TTLQCqf4-UJ21N3XFZ7oZVt6SW6IvWBCTtRiKf-lPZ14nleJb5FxrwCGB7cFhYuwQS4FXw5GRM5Qm-xnLLgd04VzSXPc2u~znc8hah9hTxlV-dzLbWHpuIXEmT-6rmQDioi-LakH03wRtN92sPuRjvkgu2sBMM6kVDzuFsCtOIltIPBwvjERPgMw0BL1gIjSgXCZgovutySZnlGJtWYoC8utokg38zERs51GlguFBQgDLfCXUkuPNvZPZq6osEML24Mn3Q__&Key-Pair-Id=K3H8X2ML80PLF9' -o results/The_Magician_Scene_14_SMOOTHED_FFMPEG.mp4
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,width,height,r_frame_rate,nb_frames -of json results/The_Magician_Scene_14_SMOOTHED_FFMPEG.mp4 > results/scene14_metadata.json
           python3 - <<'PY'
-          import json
-          v=json.load(open('results/scene14_metadata.json'))
-          st=next(s for s in v['streams'] if s['codec_type']=='video')
-          assert st['width']==1920 and st['height']==1080
-          assert st['nb_frames']=='240', st['nb_frames']
-          assert abs(float(v['format']['duration'])-10)<0.02
-          print('VERIFIED: 10.00s, 24fps, 1920x1080, 240 frames')
+          import json,os
+          p='results/The_Magician_Scene_14_SMOOTHED_FFMPEG.mp4'
+          d=json.load(open('results/scene14_metadata.json'))
+          v=next(s for s in d['streams'] if s['codec_type']=='video')
+          assert v['width']==1920 and v['height']==1080 and v['nb_frames']=='240'
+          assert abs(float(d['format']['duration'])-10)<.02
+          assert os.path.getsize(p)==10092086,os.path.getsize(p)
+          print('VERIFIED 10sec FullHD 240frames',os.path.getsize(p))
           PY
-      - name: Attach final edited MP4 (no Kling/HeyGen credits)
+      - name: Deliver MP4 as downloadable artifact
         uses: actions/upload-artifact@v4
         with:
           name: The_Magician_Scene_14_SMOOTHED_FFMPEG
