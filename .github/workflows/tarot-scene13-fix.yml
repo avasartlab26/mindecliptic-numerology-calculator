@@ -1,0 +1,132 @@
+name: Tarot Scene 13 — smooth lighting transition
+on:
+  push:
+    branches:
+      - tarot-scene13-transition-20261209
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  edit-scene13:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Download original Kling 4 scene without watermark
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg python3-pip >/dev/null
+          mkdir -p public src diagnostics
+          curl --retry 4 --retry-delay 4 --fail -L -sS --max-time 120 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/f8697af8e6018e1f58da452de32852e6_c2pa_9070f4f0d29709d077f69ecf.mp4?x-kcdn-pid=112372' -o public/scene13_original.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 public/scene13_original.mp4
+          python3 -m pip install -q --break-system-packages pillow numpy
+      - name: Detect the offending cut and analyze relative lighting
+        shell: bash
+        run: |
+          cat > analyze.py <<'PY'
+          import json,subprocess
+          from PIL import Image,ImageDraw
+          import numpy as np
+          path='public/scene13_original.mp4'
+          W,H=160,90
+          buf=subprocess.check_output(['ffmpeg','-hide_banner','-loglevel','error','-i',path,'-vf',f'fps=24,scale={W}:{H}','-f','rawvideo','-pix_fmt','rgb24','-'])
+          a=np.frombuffer(buf,np.uint8).reshape((-1,H,W,3)).astype(np.float32)
+          diffs=np.abs(a[1:]-a[:-1]).mean(axis=(1,2,3))
+          lo,hi=int(4.5*24),min(int(5.65*24),len(a)-2)
+          frame=int(lo+1+np.argmax(diffs[lo:hi]))
+          t=frame/24
+          pre=a[max(0,frame-10):max(1,frame-5)]
+          post=a[min(len(a)-1,frame+5):min(len(a),frame+10)]
+          if len(pre)==0: pre=a[frame-1:frame]
+          if len(post)==0: post=a[frame:frame+1]
+          cpre=pre[:,12:-12,18:-18,:].mean(axis=(0,1,2))
+          cpost=post[:,12:-12,18:-18,:].mean(axis=(0,1,2))
+          lumi=lambda c:float(np.dot(c,[.2126,.7152,.0722]))
+          vpre,vpost=lumi(cpre),lumi(cpost)
+          target=np.sqrt(vpre*vpost)
+          first=float(np.clip(target/max(1,vpre),0.78,1.22))
+          second=float(np.clip(target/max(1,vpost),0.78,1.28))
+          grade=dict(cutFrame=frame,cutSec=round(t,3),brightnessBefore=first,brightnessAfter=second,lumaBefore=vpre,lumaAfter=vpost,preRGB=cpre.tolist(),postRGB=cpost.tolist())
+          open('src/grade.json','w').write(json.dumps(grade))
+          print('GRADE',json.dumps(grade))
+          frames=[int(round((t+d)*24)) for d in [-.8,-.5,-.22,-.08,.08,.22,.5,.8]]
+          sheet=Image.new('RGB',(4*320,2*204),(16,14,13))
+          draw=ImageDraw.Draw(sheet)
+          for n,i in enumerate(frames):
+              i=int(np.clip(i,0,len(a)-1));pic=Image.fromarray(np.uint8(a[i])).resize((320,180),Image.Resampling.BICUBIC)
+              x=n%4*320;y=n//4*204
+              sheet.paste(pic,(x,y+22))
+              draw.text((x+10,y+4),f'{i/24:05.2f}s',fill='white')
+          sheet.save('diagnostics/source_cut_contact.jpg',quality=90)
+          PY
+          python3 analyze.py
+      - name: Author and render Remotion composition
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > package.json <<'JSON'
+          {"name":"tarot-scene13-transition","version":"1.0.0","private":true,"type":"module","scripts":{"render":"remotion render src/index.tsx Scene13Smoother Scene13_Smoothed.mp4 --codec=h264 --crf=16 --concurrency=2"},"dependencies":{"react":"^19.0.0","react-dom":"^19.0.0","remotion":"^4.0.0","@remotion/cli":"^4.0.0"}}
+          JSON
+          cat > src/index.tsx <<'TSX'
+          import React from 'react';
+          import {AbsoluteFill, Composition, OffthreadVideo, interpolate, registerRoot, staticFile, useCurrentFrame} from 'remotion';
+          import grade from './grade.json';
+          const fps=24;const end=240;const cut=grade.cutFrame;
+          const clip=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,v));
+          const level=(f:number)=>{
+            if(f<=cut-20)return 1;
+            if(f<cut)return interpolate(f,[cut-20,cut],[1,grade.brightnessBefore],{extrapolateLeft:'clamp',extrapolateRight:'clamp'});
+            if(f<=cut+33)return interpolate(f,[cut,cut+33],[grade.brightnessAfter,1],{extrapolateLeft:'clamp',extrapolateRight:'clamp'});
+            return 1;
+          };
+          const Scene:React.FC=()=>{
+            const f=useCurrentFrame();
+            const around=Math.max(0,1-Math.abs(f-cut)/9);
+            const glow=around*0.095;
+            const softBlur=around*1.6;
+            // Keep the original video and its exact timing. No duplicate overlapping dancers.
+            // Grade the last 20 frames of the acrobat shot toward the first frames of the applause,
+            // then return smoothly over 33 frames. A faint flash of existing warm chandelier light
+            // bridges the edit for ~18 frames without altering its choreography or framing.
+            return <AbsoluteFill style={{backgroundColor:'#100c0b',overflow:'hidden'}}>
+              <OffthreadVideo src={staticFile('scene13_original.mp4')} muted
+                style={{width:'100%',height:'100%',objectFit:'cover',
+                  filter:`brightness(${level(f).toFixed(4)}) saturate(${(1-around*0.045).toFixed(4)}) blur(${softBlur.toFixed(2)}px)`}}/>
+              <AbsoluteFill style={{pointerEvents:'none',opacity:glow,
+                background:'radial-gradient(ellipse 66% 64% at 51% 49%,rgba(255,215,164,.78),rgba(213,148,89,.38) 52%,transparent 100%)',
+                mixBlendMode:'screen'}}/>
+            </AbsoluteFill>;
+          };
+          const Root:React.FC=()=> <Composition id="Scene13Smoother" component={Scene} durationInFrames={240} fps={24} width={1920} height={1080}/>;
+          registerRoot(Root);
+          TSX
+          npm install --no-audit --no-fund --legacy-peer-deps
+          npx remotion browser ensure
+          npm run render
+          ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height,avg_frame_rate -of default=noprint_wrappers=1 Scene13_Smoothed.mp4
+      - name: Export diagnostic contact sheet from completed edit
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,io
+          from PIL import Image,ImageDraw
+          x=json.load(open('src/grade.json'))
+          t=x['cutSec']
+          times=[t+v for v in [-.8,-.5,-.22,-.08,.08,.22,.5,.8]]
+          can=Image.new('RGB',(4*320,2*204),(16,14,13));dr=ImageDraw.Draw(can)
+          for n,ts in enumerate(times):
+           data=subprocess.check_output(['ffmpeg','-loglevel','error','-ss',str(max(0,ts)),'-i','Scene13_Smoothed.mp4','-frames:v','1','-vf','scale=320:180','-f','image2pipe','-c:v','mjpeg','-'])
+           im=Image.open(io.BytesIO(data)).convert('RGB');bx=n%4*320;by=n//4*204
+           can.paste(im,(bx,by+22));dr.text((bx+10,by+4),f'{ts:.2f}s',fill='white')
+          can.save('diagnostics/edited_cut_contact.jpg',quality=90)
+          PY
+      - name: Downloadable results and grade log
+        uses: actions/upload-artifact@v4
+        with:
+          name: The_Magician_Scene_13_Smoothed
+          path: |
+            Scene13_Smoothed.mp4
+            diagnostics/source_cut_contact.jpg
+            diagnostics/edited_cut_contact.jpg
+            src/grade.json
+          retention-days: 7
