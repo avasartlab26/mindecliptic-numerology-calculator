@@ -1,0 +1,31 @@
+name: Scene 12 MP4 export
+on:
+  push:
+    branches:
+      - tarot-scene12-video-export-20261209
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch source video and trim corrected final shot
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v ffmpeg || (sudo apt-get update -y && sudo apt-get install -y ffmpeg)
+          curl --retry 4 -fLsS 'https://v15-kling.klingai.com/klingai-stream-sgp/kling/agent/f0b3675296f315787a4086b10232c5fa_c2pa_e32e49c68973cfba4099804d.mp4?x-kcdn-pid=112372' -o original.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 original.mp4
+          ffmpeg -y -hide_banner -loglevel warning -i original.mp4 \
+            -filter_complex '[0:v]split=2[before][after];[before]trim=start_frame=0:end_frame=192,setpts=PTS-STARTPTS,format=yuv420p[v0];[after]trim=start_frame=192:end_frame=240,setpts=PTS-STARTPTS,crop=1056:594:448:62,scale=1920:1080:flags=lanczos,format=yuv420p[v1];[v0][v1]concat=n=2:v=1:a=0,format=yuv420p[v]' \
+            -map '[v]' -map '0:a:0?' -af 'atrim=duration=10,asetpts=PTS-STARTPTS' \
+            -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -r 24 -c:a aac -b:a 192k \
+            -movflags +faststart The_Magician_Scene_12_FIXED_Waist_Up_After_8s.mp4
+          ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height,avg_frame_rate,nb_frames -of default=noprint_wrappers=1 The_Magician_Scene_12_FIXED_Waist_Up_After_8s.mp4
+      - name: Save MP4 as downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: The_Magician_Scene_12_FIXED_Waist_Up_After_8s
+          path: The_Magician_Scene_12_FIXED_Waist_Up_After_8s.mp4
+          retention-days: 7
